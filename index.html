@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Simulador de Voo Arduino</title>
+  <style>
+    body { margin: 0; overflow: hidden; font-family: sans-serif; background: #222; }
+    #btnConectar {
+      position: absolute; top: 20px; left: 20px; z-index: 10;
+      padding: 12px 20px; font-size: 16px; cursor: pointer;
+      background: #007bff; color: white; border: none; border-radius: 6px;
+    }
+    #aviso {
+      position: absolute; top: 70px; left: 20px; color: white; z-index: 10;
+    }
+  </style>
+</head>
+<body>
+  <button id="btnConectar">Conectar Arduino</button>
+  <div id="aviso">Carregando 3D...</div>
+
+  <script src="https://unpkg.com"></script>
+
+  <script>
+    const aviso = document.getElementById('aviso');
+
+    if (typeof THREE === 'undefined') {
+      aviso.innerHTML = '❌ Erro: O navegador bloqueou o Three.js ou você está sem internet.';
+    } else {
+      aviso.innerHTML = '✅ 3D Carregado! Clique em Conectar Arduino.';
+
+      // 1. Configuração da Cena 3D
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x87ceeb);
+      const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      document.body.appendChild(renderer.domElement);
+
+      // Luz
+      const light = new THREE.DirectionalLight(0xffffff, 1);
+      light.position.set(10, 20, 10);
+      scene.add(light);
+      scene.add(new THREE.AmbientLight(0x404040));
+
+      // Avião
+      const aviao = new THREE.Group();
+      const corpo = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.5, 3), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+      const asas = new THREE.Mesh(new THREE.BoxGeometry(4, 0.1, 0.8), new THREE.MeshStandardMaterial({ color: 0xff3333 }));
+      aviao.add(corpo, asas);
+      aviao.position.y = 15;
+      scene.add(aviao);
+
+      // Chão e Prédios
+      const chao = new THREE.Mesh(new THREE.PlaneGeometry(500, 500), new THREE.MeshStandardMaterial({ color: 0x333333 }));
+      chao.rotation.x = -Math.PI / 2;
+      scene.add(chao);
+
+      for (let i = 0; i < 60; i++) {
+        const altura = Math.random() * 20 + 5;
+        const predio = new THREE.Mesh(
+          new THREE.BoxGeometry(6, altura, 6),
+          new THREE.MeshStandardMaterial({ color: 0x667788 })
+        );
+        predio.position.set((Math.random() - 0.5) * 300, altura / 2, (Math.random() - 0.5) * 300);
+        scene.add(predio);
+      }
+
+      let targetPitch = 0, targetRoll = 0, acelerando = false;
+
+      // 2. Conexão Web Serial
+      document.getElementById('btnConectar').addEventListener('click', async () => {
+        try {
+          const port = await navigator.serial.requestPort();
+          await port.open({ baudRate: 115200 });
+          document.getElementById('btnConectar').style.display = 'none';
+          aviso.style.display = 'none';
+
+          const textDecoder = new TextDecoderStream();
+          port.readable.pipeTo(textDecoder.writable);
+          const reader = textDecoder.readable.getReader();
+
+          let buffer = '';
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += value;
+            let linhas = buffer.split('\n');
+            buffer = linhas.pop();
+
+            for (let linha of linhas) {
+              const dados = linha.trim().split(',');
+              if (dados.length === 4) {
+                targetPitch = THREE.MathUtils.degToRad(parseFloat(dados[0]));
+                targetRoll = THREE.MathUtils.degToRad(-parseFloat(dados[1]));
+                acelerando = dados[2] === '1';
+              }
+            }
+          }
+        } catch (err) {
+          alert('Erro ao conectar: ' + err);
+        }
+      });
+
+      // 3. Loop de Animação
+      function animate() {
+        requestAnimationFrame(animate);
+
+        aviao.rotation.x = THREE.MathUtils.lerp(aviao.rotation.x, targetPitch, 0.1);
+        aviao.rotation.z = THREE.MathUtils.lerp(aviao.rotation.z, targetRoll, 0.1);
+        aviao.rotation.y += aviao.rotation.z * 0.03;
+
+        const velocidade = acelerando ? 0.6 : 0.25;
+        aviao.translateZ(-velocidade);
+
+        const offsetCamera = new THREE.Vector3(0, 2.5, 8).applyMatrix4(aviao.matrixWorld);
+        camera.position.lerp(offsetCamera, 0.1);
+        camera.lookAt(aviao.position);
+
+        renderer.render(scene, camera);
+      }
+      animate();
+    }
+  </script>
+</body>
+</html>
